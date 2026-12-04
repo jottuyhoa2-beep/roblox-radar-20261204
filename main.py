@@ -25,6 +25,17 @@ Model (fitted on the 12 public practice snapshots):
     margin is (visits + 30 * recent rate) / 100,000. Only games whose
     projected margin clears 1.75x the 100k bar are listed, at most 10 in
     viral weeks and 5 otherwise.
+  * v2, list extension: in a non-viral week where at least 3 games clear
+    1.75x and at least 4 more sit in [1.2x, 1.75x), the week likely holds
+    more breakouts than the strict list, so the list is extended to 6
+    with the best-scoring extra games whose shrunk slope is at least
+    0.08/day (real growth momentum, not just a high quality factor).
+    Extra picks ranked below the correct ones cost nothing when the
+    week has at least as many breakouts as picks.
+  * v2, viral tiny-base cap: in viral weeks a huge exponential projection
+    from a tiny recent base (under 200 visits/day) is unreliable, so the
+    shrunk slope of such games is capped at 0.10/day. This demotes the
+    high-slope, tiny-base picks that the projection overrates.
 
 Standard library only. Deterministic: no randomness, no time, no network.
 """
@@ -50,7 +61,14 @@ W_LEVEL = 1.0           # weight of the level margin in the ranking score
 CAP_VIRAL = 10
 CAP_OTHER = 5
 VIRAL_DRIFT = 0.018
-NORMAL_DRIFT = 0.0
+# --- v2 additions ---
+EXTEND_CAP = 6          # extended list length (non-viral weeks only)
+EXTEND_THRESH = 1.2     # projected-margin bar for extra picks
+EXTEND_MIN_STRONG = 3   # need >= this many games clearing THRESH
+EXTEND_MIN_NEAR = 4     # need >= this many games in [EXTEND_THRESH, THRESH)
+EXTEND_MIN_SEFF = 0.08  # extra picks need shrunk slope >= this
+VIRAL_R3_MIN = 200      # viral weeks: recent rate below this -> slope cap
+VIRAL_R3_SLOPE_CAP = 0.10
 
 
 def _log_slope(daily):
@@ -121,6 +139,7 @@ def rank_snapshot(snap):
     drift = _platform_drift(games)
     if drift < DRIFT_GATE:
         return []
+    viral = drift >= VIRAL_DRIFT
     elig = []
     for g in games:
         if not isinstance(g, dict):
@@ -143,7 +162,7 @@ def rank_snapshot(snap):
         med_fav = 1.0
     if med_sess <= 0:
         med_sess = 1.0
-    cap = CAP_VIRAL if drift >= VIRAL_DRIFT else CAP_OTHER
+    cap = CAP_VIRAL if viral else CAP_OTHER
     prior = max(0.0, min(PRIOR_BASE + drift, 0.25))
     w_prior = 1.0 / (TAU * TAU)
     scored = []
@@ -158,6 +177,8 @@ def rank_snapshot(snap):
         s_eff = (slope * w_obs + prior * w_prior) / (w_obs + w_prior)
         cap_s = YOUNG_CAP if nobs < 5 else SLOPE_CAP
         s_eff = max(0.0, min(s_eff, cap_s))
+        if viral and r3 < VIRAL_R3_MIN:
+            s_eff = min(s_eff, VIRAL_R3_SLOPE_CAP)
         grow = (sum(math.exp(s_eff * t) for t in range(1, GROWTH_DAYS + 1))
                 + (30 - GROWTH_DAYS) * math.exp(s_eff * GROWTH_DAYS))
         q = (min((favs / max(visits, 1)) / med_fav, 3.0) ** FAV_POW
@@ -165,9 +186,23 @@ def rank_snapshot(snap):
         q = min(q, Q_CAP)
         margin = (visits + r3 * grow) * q / 100000.0
         level = (visits + 30.0 * r3) / 100000.0
-        scored.append((margin + W_LEVEL * level, margin, gid))
+        scored.append((margin + W_LEVEL * level, margin, gid, s_eff))
     scored.sort(key=lambda t: (-t[0], t[2]))
-    return [gid for _, margin, gid in scored if margin >= THRESH][:cap]
+    ranked = [gid for _, margin, gid, _ in scored if margin >= THRESH][:cap]
+    if not viral and len(ranked) < EXTEND_CAP:
+        n_strong = sum(1 for _, margin, _, _ in scored if margin >= THRESH)
+        n_near = sum(1 for _, margin, _, _ in scored
+                     if EXTEND_THRESH <= margin < THRESH)
+        if n_strong >= EXTEND_MIN_STRONG and n_near >= EXTEND_MIN_NEAR:
+            picked = set(ranked)
+            for _, margin, gid, s_eff in scored:
+                if len(ranked) >= EXTEND_CAP:
+                    break
+                if (gid not in picked and margin >= EXTEND_THRESH
+                        and s_eff >= EXTEND_MIN_SEFF):
+                    ranked.append(gid)
+                    picked.add(gid)
+    return ranked
 
 
 def _process_file(in_path, out_path):

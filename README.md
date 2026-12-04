@@ -14,10 +14,12 @@ A sustained-growth forecaster that ranks undervisited Roblox games by their chan
 - **Shrunk growth slope.** Each eligible game's log-linear daily-visits slope, with a Bayesian shrink toward a drift-aware prior. Young games with only a few nonzero days get shrunk hardest, since their raw slope is mostly noise; one-day spikes are blunted by winsorizing the recent 3-day rate at 3x the game's 14-day median.
 - **30-day projection.** The recent daily rate grows at the shrunk slope for 28 more days, then stays flat. The projected total is multiplied by a quality factor from favorites share and session length relative to the snapshot medians.
 - **Ranking and cutoff.** Games are ranked by projected margin plus level margin (visits + 30 days at the recent rate, over 100,000). Only games whose projected margin clears 1.75x the bar are listed: at most 10 in viral weeks, 5 otherwise, so weak weeks are never padded with weak picks.
+- **List extension (v2).** In a non-viral week where at least 3 games clear 1.75x and at least 4 more sit in [1.2x, 1.75x), the week likely holds more breakouts than the strict list, so the list is extended to 6 with the best-scoring extra games whose shrunk slope is at least 0.08/day. Extra picks ranked below the correct ones cost nothing when the week has at least as many breakouts as picks.
+- **Viral tiny-base cap (v2).** In viral weeks a huge exponential projection from a tiny recent base (under 200 visits/day) is unreliable, so the shrunk slope of such games is capped at 0.10/day, demoting the high-slope, tiny-base picks the projection overrates.
 
 ## Dev results
 
-Checked with the kit's own checker on all 13 public examples (bar 0.4, ex1 bar 1.0): **13/13 pass**. Scores: ex1 1.00, p01 0.61, p02 0.61, p03 0.77, p04 0.55, p05 0.64, p06 0.67, p07 0.72, p08 0.93, p09 0.92, p10 1.00, p11 1.00, p12 1.00. All three no-breakout weeks correctly return an empty list. Runtime is about 0.02s per snapshot, far inside the 2s cap.
+Checked with the kit's own checker on all 13 public examples (bar 0.4, ex1 bar 1.0): **13/13 pass**. Scores: ex1 1.00, p01 0.61, p02 0.61, p03 0.77, p04 0.74, p05 0.64, p06 0.67, p07 0.79, p08 0.93, p09 0.94, p10 1.00, p11 1.00, p12 1.00 — total **10.70/13**, up from 10.43 for v1 (p04 +0.19, p07 +0.07, p09 +0.01, no case worse). All three no-breakout weeks correctly return an empty list. Runtime is about 0.02s per snapshot, far inside the 2s cap.
 
 ## Run it
 
